@@ -421,7 +421,7 @@ typedef struct {
     CDL_ObjID *asid_slots;
 
     /* Array of size domainScheduleLength where each entry consists of an
-       8-bit domain number (highest 8 bits) and 56 bit duration (low bits) in ticks.
+       8-bit domain number (highest 8 bits) and 56 bit duration (low bits) in microseconds.
        NULL, if no domain schedule should be configured. */
     uint64_t *domainSchedule;
 

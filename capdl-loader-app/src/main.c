@@ -2092,6 +2092,65 @@ static void mark_vspace_roots(CDL_Model *spec)
 }
 #endif
 
+#define US_IN_SECOND (uin64_t)1000000
+
+static seL4_Time us_to_ticks(uint64_t duration_us)
+{
+#if defined(CONFIG_TIMER_FREQUENCY)
+    /* For ARM, AArch64, and RISC-V platforms the build system provides the
+     * timer frequency to us at build time, in Hertz */
+    uin64_t timer_frequency = CONFIG_TIMER_FREQUENCY;
+
+    /* FIXME: On ARM32 we need to pull in a 64-bit division helper;
+
+       NOTE: On every platform we must do this frequency conversion correctly,
+              accounting to truncation of bits.
+              sDDF has an implementation of an algorithm in Z3 which is correct
+              to ±1: https://github.com/au-ts/sddf/blob/main/drivers/timer/timer_common.z3
+              We use the version that accounts for rounding error here.
+
+            uint64_t s = us / US_IN_SECOND;
+            uint64_t us_frac = us % US_IN_SECOND;
+            return s * f + ((us_frac * f + US_IN_SECOND / 2) / US_IN_SECOND);
+
+            Note: there are some values of us which would cause unrepresentable
+                  values in ticks; we should add a static check to error out.
+
+            Note: For this we have a limit on the input to 56 bits, from the
+                  packing into the spec.
+
+            FIXME: Verify the correctness-including-rounding of this method.
+     */
+
+    uint64_t duration_s = us / US_IN_SECOND;
+    uint64_t duration_us_frac = us % US_IN_SECOND;
+
+    uint64_t ticks = duration_s * timer_frequency + ((duration_us_frac * timer_frequency + US_IN_SECOND / 2) / (US_IN_SECOND));
+
+    _Static_assert(sizeof(seL4_Time) == sizeof(uint64_t),
+                   "Correctness of these calculations depends on this");
+    return (seL4_Time)ticks;
+
+#elif defined(CONFIG_ARCH_X86) || defined(CONFIG_ARCH_X86_64)
+    seL4_BootInfoHeader *tsc_freq_hdr = extended_bootinfo_table[SEL4_BOOTINFO_HEADER_X86_TSC_FREQ];
+    ZF_LOGF_IF(tsc_freq == NULL,
+               "Unable to determine timer frequency as no TSC frequency provided in bootinfo");
+    /* For x86 platforms, the timer frequency is provided in MHz by the bootinfo */
+    uint32_t tsc_freq_mhz;
+    assert(tsc_freq_hdr->len == sizeof(seL4_BootInfoHeader) + sizeof(tsc_freq_mhz);
+    memcpy((void *)&tsc_freq_mhz, ((void *)tsc_freq_hdr) + sizeof(seL4_BootInfoHeader), sizeof(tsc_freq_mhz));
+
+    /* Because on x86 we get the frequency in MHz, this makes getting a correct result
+     * without truncation or intermediate-overflow easy, as 'MHz <=> us' conversion cancels out.
+     * FIXME: This can overflow in certain cases (no way to prevent it, only detect it).
+     */
+    uint64_t ticks = duration_us * (uint64_t)tsc_freq_mhz;
+    return (seL4_Time)ticks;
+#else
+    ZF_LOGF("Unable to determine timer frequency on this platform for domain schedule");
+#endif
+}
+
 static void init_domains(CDL_Model *spec)
 {
     if (CONFIG_NUM_DOMAINS == 1 && spec->domainSchedule == NULL) {
@@ -2116,11 +2175,13 @@ static void init_domains(CDL_Model *spec)
     for (seL4_Word i = 0; i < spec->domainScheduleLength; i++) {
         uint64_t entry = spec->domainSchedule[i];
         /* avoid MASK macro, because it contains a word size guard */
-        uint64_t duration = entry & ((1ull << 56) - 1ull);
+        uint64_t duration_us = entry & ((1ull << 56) - 1ull);
+        seL4_Time duration_ticks = us_to_ticks(duration_us);
+
         seL4_DomainSet_ScheduleConfigure(seL4_CapDomain,
                                          i + spec->domainIndexShift,
                                          entry >> 56, /* domain */
-                                         duration);
+                                         duration_ticks);
     }
 }
 

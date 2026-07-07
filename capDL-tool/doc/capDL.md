@@ -535,6 +535,10 @@ the domain and the second component the duration. (0, 0) denotes a schedule
 end marker. At most one domain schedule declaration is accepted.
 See [RFC-20] for detail on domain schedule semantics.
 
+The duration in the capDL specification is specified in microseconds (μs);
+this is in contrast to the kernel-level APIs specified in [RFC-20] which are
+specified in platform-specific ticks values.
+
 The optional `domain_set_start` value (0 if left out) denotes which item of the
 provided domain schedule the initialiser will switch to when initialiser
 execution ends, using the seL4 API `DomainSetStart`. At most one start index
